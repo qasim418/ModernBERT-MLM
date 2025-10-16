@@ -1,6 +1,9 @@
 from transformers import PretrainedConfig
 import torch
 import torch.nn as nn
+from rope import precompute_rope, RoPE
+from torch.nn.functional import scaled_dot_product_attention
+from swiglu import SwiGLU
 
 class BERTConfig(PretrainedConfig):
     model_type = "bert"
@@ -13,12 +16,10 @@ class BERTConfig(PretrainedConfig):
             num_heads: int = 4, 
             max_seq_len: int = 1024, 
             intermediate_size: int = 768,
-            dropout: float = 0, 
-            rms_norm: bool = True,
+            dropout: float = 0,
             rope: bool = True,
             norm_eps: float = 1e-06,
             pad_token_id: int = 0,
-            flash_attention: bool = True,
             **kwargs,
         ):
         super().__init__(**kwargs)
@@ -34,15 +35,33 @@ class BERTConfig(PretrainedConfig):
         self.max_seq_len = max_seq_len
         self.intermediate_size = intermediate_size
         self.dropout = dropout
-        self.rms_norm = rms_norm
         self.rope = rope
         self.norm_eps = norm_eps
         self.pad_token_id = pad_token_id
-        self.flash_attention = flash_attention
         self.kwargs = kwargs
 
+# Define Encoder
 class EncoderBlock(nn.Module):
     def __init__(self, config: BERTConfig):
         super().__init__()
 
         self.config = config
+
+        self.W_query = nn.Linear(config.hidden_size, config.dim_head, bias=False)
+        self.W_key = nn.Linear(config.hidden_size, config.dim_head, bias=False)
+        self.W_value = nn.Linear(config.hidden_size, config.dim_head, bias=False)
+        self.W_out = nn.Linear(config.hidden_size, config.hidden_size, bias=False)
+        self.dropout = nn.Dropout(config.dropout)
+
+        # Precompute RoPE parameters
+        cos, sin = precompute_rope(config.dim_head, max_seq_len=config.max_seq_len)
+        self.register_buffer("cos", cos)
+        self.register_buffer("sin", sin)
+
+        # Define SwiGLU parameters
+        intermediate_size = int(2 * config.intermediate_size / 3)
+        intermediate_size = 8 * ((intermediate_size + 8 - 1) // 8)
+        self.ffn = SwiGLU(config.hidden_size, intermediate_size, config.hidden_size, bias=False)
+
+        self.attn_norm = nn.RMSNorm(config.hidden_size, eps=config.norm_eps)
+        self.ffn_norm = nn.RMSNorm(config.hidden_size, eps=config.norm_eps)
