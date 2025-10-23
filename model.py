@@ -69,13 +69,17 @@ class EncoderBlock(nn.Module):
     def forward(self, x, pad_mask):
         batch_size, num_tokens, hidden_size = x.shape
 
+        # Pre-normalization and residual connection
+        residual = x
+        x = self.attn_norm(x)
+
         keys = self.W_key(x)
         queries = self.W_query(x)
         values = self.W_value(x)
 
-        keys = keys.view(batch_size, num_tokens, self.num_heads, self.head_dim) 
-        values = values.view(batch_size, num_tokens, self.num_heads, self.head_dim)
-        queries = queries.view(batch_size, num_tokens, self.num_heads, self.head_dim)
+        keys = keys.view(batch_size, num_tokens, self.config.num_heads, self.config.head_dim) 
+        values = values.view(batch_size, num_tokens, self.config.num_heads, self.config.head_dim)
+        queries = queries.view(batch_size, num_tokens, self.config.num_heads, self.config.head_dim)
 
         keys = keys.transpose(1, 2)
         queries = queries.transpose(1, 2)
@@ -86,11 +90,51 @@ class EncoderBlock(nn.Module):
             keys = RoPE(keys, self.cos, self.sin)
             queries = RoPE(queries, self.cos, self.sin)
 
+        # Convert pad mask to attention mask
+        # Pad mask do not need to be attended by the attention
+        attn_mask = None
+        if pad_mask is not None:
+            # pad_mask shape: (batch_size, num_tokens) where True = padding
+            # Need shape: (batch_size, 1, 1, num_tokens) or (batch_size, num_heads, num_tokens_q, num_tokens_k)
+            # This shape is similar to attention score shape
+            attn_mask = pad_mask.unsqueeze(1).unsqueeze(2)
+
+            # Invert mask for scaled_dot_product_attention
+            # In bidirectional encoders, padding needs to be masked out
+            # scaled_dot_product_attention expects False/0 for positions to pad
+            # So we need to invert if pad_mask is True
+            attn_mask = ~attn_mask if pad_mask.dtype == torch.bool else (1 - attn_mask)
+
         # Calculate self-attention
-        attn = scaled_dot_product_attention(
+        attn_output = scaled_dot_product_attention(
             queries, 
             keys, 
             values, 
             attn_mask=pad_mask,
             dropout_p=self.config.dropout,
         )
+
+        # Transpose back and reshape
+        # (batch_size, num_heads, num_tokens, head_dim) -> (batch_size, num_tokens, num_heads, head_dim)
+        attn_output = attn_output.transpose(1, 2).contiguous()
+
+        # Combine heads
+        # (batch_size, num_tokens, num_heads, head_dim) -> (batch_size, num_tokens, hidden_size)
+        attn_output = attn_output.view(batch_size, num_tokens, hidden_size)
+
+        # Output projection
+        attn_output = self.W_out(attn_output)
+        attn_output = self.dropout(attn_output)
+
+        x = residual + attn_output
+
+        residual = x
+        x = self.ffn_norm(x)
+
+        # Apply SwiGLU feed-forward network
+        x = self.ffn(x)
+        x = self.dropout(x)
+
+        x = residual + x
+
+        return x
