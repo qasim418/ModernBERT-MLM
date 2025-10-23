@@ -65,3 +65,32 @@ class EncoderBlock(nn.Module):
 
         self.attn_norm = nn.RMSNorm(config.hidden_size, eps=config.norm_eps)
         self.ffn_norm = nn.RMSNorm(config.hidden_size, eps=config.norm_eps)
+
+    def forward(self, x, pad_mask):
+        batch_size, num_tokens, hidden_size = x.shape
+
+        keys = self.W_key(x)
+        queries = self.W_query(x)
+        values = self.W_value(x)
+
+        keys = keys.view(batch_size, num_tokens, self.num_heads, self.head_dim) 
+        values = values.view(batch_size, num_tokens, self.num_heads, self.head_dim)
+        queries = queries.view(batch_size, num_tokens, self.num_heads, self.head_dim)
+
+        keys = keys.transpose(1, 2)
+        queries = queries.transpose(1, 2)
+        values = values.transpose(1, 2)
+
+        # Apply RoPE
+        if self.config.rope:
+            keys = RoPE(keys, self.cos, self.sin)
+            queries = RoPE(queries, self.cos, self.sin)
+
+        # Calculate self-attention
+        attn = scaled_dot_product_attention(
+            queries, 
+            keys, 
+            values, 
+            attn_mask=pad_mask,
+            dropout_p=self.config.dropout,
+        )
