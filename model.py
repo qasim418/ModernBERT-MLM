@@ -5,6 +5,7 @@ from rope import precompute_rope, RoPE
 from torch.nn.functional import scaled_dot_product_attention
 from swiglu import SwiGLU
 
+# Define BERTConfig
 class BERTConfig(PretrainedConfig):
     model_type = "bert"
 
@@ -47,24 +48,24 @@ class EncoderBlock(nn.Module):
 
         self.config = config
 
-        self.W_query = nn.Linear(config.hidden_size, config.dim_head, bias=False)
-        self.W_key = nn.Linear(config.hidden_size, config.dim_head, bias=False)
-        self.W_value = nn.Linear(config.hidden_size, config.dim_head, bias=False)
-        self.W_out = nn.Linear(config.hidden_size, config.hidden_size, bias=False)
-        self.dropout = nn.Dropout(config.dropout)
+        self.W_query = nn.Linear(self.config.hidden_size, self.config.dim_head, bias=False)
+        self.W_key = nn.Linear(self.config.hidden_size, self.config.dim_head, bias=False)
+        self.W_value = nn.Linear(self.config.hidden_size, self.config.dim_head, bias=False)
+        self.W_out = nn.Linear(self.config.hidden_size, self.config.hidden_size, bias=False)
+        self.dropout = nn.Dropout(self.config.dropout)
 
         # Precompute RoPE parameters
-        cos, sin = precompute_rope(config.dim_head, max_seq_len=config.max_seq_len)
+        cos, sin = precompute_rope(self.config.dim_head, max_seq_len=self.config.max_seq_len)
         self.register_buffer("cos", cos)
         self.register_buffer("sin", sin)
 
         # Define SwiGLU parameters
-        intermediate_size = int(2 * config.intermediate_size / 3)
+        intermediate_size = int(2 * self.config.intermediate_size / 3)
         intermediate_size = 8 * ((intermediate_size + 8 - 1) // 8)
-        self.ffn = SwiGLU(config.hidden_size, intermediate_size, config.hidden_size, bias=False)
+        self.ffn = SwiGLU(self.config.hidden_size, intermediate_size, self.config.hidden_size, bias=False)
 
-        self.attn_norm = nn.RMSNorm(config.hidden_size, eps=config.norm_eps)
-        self.ffn_norm = nn.RMSNorm(config.hidden_size, eps=config.norm_eps)
+        self.attn_norm = nn.RMSNorm(self.config.hidden_size, eps=self.config.norm_eps)
+        self.ffn_norm = nn.RMSNorm(self.config.hidden_size, eps=self.config.norm_eps)
 
     def forward(self, x, pad_mask):
         batch_size, num_tokens, hidden_size = x.shape
@@ -110,7 +111,7 @@ class EncoderBlock(nn.Module):
             queries, 
             keys, 
             values, 
-            attn_mask=pad_mask,
+            attn_mask=attn_mask,
             dropout_p=self.config.dropout,
         )
 
@@ -138,3 +139,24 @@ class EncoderBlock(nn.Module):
         x = residual + x
 
         return x
+    
+class BERTModel(nn.Module):
+    def __init__(self, config: BERTConfig):
+        super().__init__()
+
+        self.config = config
+
+        self.token_embed = nn.Embedding(self.config.vocab_size, self.config.hidden_size)
+        self.dropout = nn.Dropout(self.config.dropout)
+
+        # Precompute RoPE parameters
+        cos, sin = precompute_rope(self.config.dim_head, max_seq_len=self.config.max_seq_len)
+        self.register_buffer("cos", cos)
+        self.register_buffer("sin", sin)
+
+        # Encoder blocks
+        self.layers = nn.ModuleList([
+            EncoderBlock(config) for _ in range(self.config.num_layers)
+        ])
+
+        self.rms_norm = nn.RMSNorm(self.config.hidden_size, eps=self.config.norm_eps)
