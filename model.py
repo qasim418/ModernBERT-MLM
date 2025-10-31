@@ -21,6 +21,7 @@ class BERTConfig(PretrainedConfig):
             rope: bool = True,
             norm_eps: float = 1e-06,
             pad_token_id: int = 0,
+            mask_token_id: int = 103,
             **kwargs,
         ):
         super().__init__(**kwargs)
@@ -39,6 +40,7 @@ class BERTConfig(PretrainedConfig):
         self.rope = rope
         self.norm_eps = norm_eps
         self.pad_token_id = pad_token_id
+        self.mask_token_id = mask_token_id
         self.kwargs = kwargs
 
 # Define Encoder
@@ -125,6 +127,7 @@ class EncoderBlock(nn.Module):
 
         return x
 
+# Define transformer model
 class BERTModel(nn.Module):
     def __init__(self, config: BERTConfig):
         super().__init__()
@@ -139,32 +142,29 @@ class BERTModel(nn.Module):
 
         self.rms_norm = nn.RMSNorm(self.config.hidden_size, eps=self.config.norm_eps)
 
-    def convert_attn_mask(self, pad_mask=None):
-        # Convert pad mask to attention mask
-        # Pad mask do not need to be attended by the attention
-        attn_mask = None
-        if pad_mask is not None:
-            # pad_mask shape: (batch_size, num_tokens) where True = padding
-            # Need shape: (batch_size, 1, 1, num_tokens) or (batch_size, num_heads, num_tokens_q, num_tokens_k)
-            # This shape is similar to attention score shape
-            attn_mask = pad_mask.unsqueeze(1).unsqueeze(2)
+    def convert_attn_mask(self, attention_mask=None):
+        # pad_mask shape: (batch_size, num_tokens) where True = padding
+        # Need shape: (batch_size, 1, 1, num_tokens) or (batch_size, num_heads, num_tokens_q, num_tokens_k)
+        # This shape is similar to attention score shape
+        attn_mask = attention_mask.unsqueeze(1).unsqueeze(2)
 
-            # Invert mask for scaled_dot_product_attention
-            # In bidirectional encoders, padding needs to be masked out
-            # scaled_dot_product_attention expects False/0 for positions to pad
-            # So we need to invert if pad_mask is True
-            attn_mask = ~attn_mask if pad_mask.dtype == torch.bool else (1 - attn_mask)
+        # Invert mask for scaled_dot_product_attention
+        # In bidirectional encoders, padding needs to be masked out
+        # scaled_dot_product_attention expects False/0 for positions to pad
+        # So we need to invert if pad_mask is True
+        attn_mask = attn_mask.to(dtype=torch.bool)
 
-            return attn_mask
+        return attn_mask
 
-    def forward(self, x, attn_mask=None):
+    def forward(self, x, attention_mask=None):
         # Embed tokens
         x = self.token_embed(x)
         x = self.dropout(x)
 
         # Prepare attention mask once
-        if attn_mask is not None:
-            attn_mask = self.convert_attn_mask(attn_mask)
+        attn_mask = None
+        if attention_mask is not None:
+            attn_mask = self.convert_attn_mask(attention_mask)
 
         # Pass through all encoder blocks
         for layer in self.layers:
