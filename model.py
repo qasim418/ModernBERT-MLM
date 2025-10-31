@@ -172,3 +172,25 @@ class BERTModel(nn.Module):
 
         x = self.rms_norm(x)
         return x
+
+# Define MLM head for BERT
+class BERTForMaskedLM(nn.Module):
+    def __init__(self, config: BERTConfig):
+        super().__init__()
+        self.config = config
+
+        # Encoder
+        self.bert = BERTModel(config)
+
+        # MLM prediction head
+        self.mlm_head = nn.Linear(config.hidden_size, config.vocab_size)
+
+    def forward(self, x, attention_mask=None, labels=None):
+        # Get encoder output
+        hidden_state = self.bert(x, attention_mask)
+
+        # Predict tokens at all masked positions
+        # (batch_size, seq_len, vocab_size)
+        logits = self.mlm_head(hidden_state)
+
+        return logits
