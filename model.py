@@ -10,12 +10,12 @@ class BERTConfig(PretrainedConfig):
     model_type = "bert"
 
     def __init__(
-            self, 
-            vocab_size: int = 30522, 
-            hidden_size: int = 256, 
-            num_layers: int = 4, 
-            num_heads: int = 4, 
-            max_seq_len: int = 1024, 
+            self,
+            vocab_size: int = 30522,
+            hidden_size: int = 256,
+            num_layers: int = 4,
+            num_heads: int = 4,
+            max_seq_len: int = 1024,
             intermediate_size: int = 768,
             dropout: float = 0,
             rope: bool = True,
@@ -32,7 +32,7 @@ class BERTConfig(PretrainedConfig):
         if hidden_size % num_heads != 0:
             raise ValueError("Hidden size must be divisible by the number of heads.")
         self.dim_head = hidden_size // num_heads
-        
+
         self.max_seq_len = max_seq_len
         self.intermediate_size = intermediate_size
         self.dropout = dropout
@@ -48,9 +48,9 @@ class EncoderBlock(nn.Module):
 
         self.config = config
 
-        self.W_query = nn.Linear(self.config.hidden_size, self.config.dim_head, bias=False)
-        self.W_key = nn.Linear(self.config.hidden_size, self.config.dim_head, bias=False)
-        self.W_value = nn.Linear(self.config.hidden_size, self.config.dim_head, bias=False)
+        self.W_query = nn.Linear(self.config.hidden_size, self.config.hidden_size, bias=False)
+        self.W_key = nn.Linear(self.config.hidden_size, self.config.hidden_size, bias=False)
+        self.W_value = nn.Linear(self.config.hidden_size, self.config.hidden_size, bias=False)
         self.W_out = nn.Linear(self.config.hidden_size, self.config.hidden_size, bias=False)
         self.dropout = nn.Dropout(self.config.dropout)
 
@@ -67,7 +67,7 @@ class EncoderBlock(nn.Module):
         self.attn_norm = nn.RMSNorm(self.config.hidden_size, eps=self.config.norm_eps)
         self.ffn_norm = nn.RMSNorm(self.config.hidden_size, eps=self.config.norm_eps)
 
-    def forward(self, x, pad_mask):
+    def forward(self, x, attn_mask=None):
         batch_size, num_tokens, hidden_size = x.shape
 
         # Pre-normalization and residual connection
@@ -78,9 +78,9 @@ class EncoderBlock(nn.Module):
         queries = self.W_query(x)
         values = self.W_value(x)
 
-        keys = keys.view(batch_size, num_tokens, self.config.num_heads, self.config.head_dim) 
-        values = values.view(batch_size, num_tokens, self.config.num_heads, self.config.head_dim)
-        queries = queries.view(batch_size, num_tokens, self.config.num_heads, self.config.head_dim)
+        keys = keys.view(batch_size, num_tokens, self.config.num_heads, self.config.dim_head)
+        values = values.view(batch_size, num_tokens, self.config.num_heads, self.config.dim_head)
+        queries = queries.view(batch_size, num_tokens, self.config.num_heads, self.config.dim_head)
 
         keys = keys.transpose(1, 2)
         queries = queries.transpose(1, 2)
@@ -91,36 +91,21 @@ class EncoderBlock(nn.Module):
             keys = RoPE(keys, self.cos, self.sin)
             queries = RoPE(queries, self.cos, self.sin)
 
-        # Convert pad mask to attention mask
-        # Pad mask do not need to be attended by the attention
-        attn_mask = None
-        if pad_mask is not None:
-            # pad_mask shape: (batch_size, num_tokens) where True = padding
-            # Need shape: (batch_size, 1, 1, num_tokens) or (batch_size, num_heads, num_tokens_q, num_tokens_k)
-            # This shape is similar to attention score shape
-            attn_mask = pad_mask.unsqueeze(1).unsqueeze(2)
-
-            # Invert mask for scaled_dot_product_attention
-            # In bidirectional encoders, padding needs to be masked out
-            # scaled_dot_product_attention expects False/0 for positions to pad
-            # So we need to invert if pad_mask is True
-            attn_mask = ~attn_mask if pad_mask.dtype == torch.bool else (1 - attn_mask)
-
         # Calculate self-attention
         attn_output = scaled_dot_product_attention(
-            queries, 
-            keys, 
-            values, 
+            queries,
+            keys,
+            values,
             attn_mask=attn_mask,
-            dropout_p=self.config.dropout,
+            dropout_p=self.config.dropout if self.training else 0.0,
         )
 
         # Transpose back and reshape
-        # (batch_size, num_heads, num_tokens, head_dim) -> (batch_size, num_tokens, num_heads, head_dim)
+        # (batch_size, num_heads, num_tokens, dim_head) -> (batch_size, num_tokens, num_heads, dim_head)
         attn_output = attn_output.transpose(1, 2).contiguous()
 
         # Combine heads
-        # (batch_size, num_tokens, num_heads, head_dim) -> (batch_size, num_tokens, hidden_size)
+        # (batch_size, num_tokens, num_heads, dim_head) -> (batch_size, num_tokens, hidden_size)
         attn_output = attn_output.view(batch_size, num_tokens, hidden_size)
 
         # Output projection
@@ -139,7 +124,7 @@ class EncoderBlock(nn.Module):
         x = residual + x
 
         return x
-    
+
 class BERTModel(nn.Module):
     def __init__(self, config: BERTConfig):
         super().__init__()
@@ -149,14 +134,41 @@ class BERTModel(nn.Module):
         self.token_embed = nn.Embedding(self.config.vocab_size, self.config.hidden_size)
         self.dropout = nn.Dropout(self.config.dropout)
 
-        # Precompute RoPE parameters
-        cos, sin = precompute_rope(self.config.dim_head, max_seq_len=self.config.max_seq_len)
-        self.register_buffer("cos", cos)
-        self.register_buffer("sin", sin)
-
         # Encoder blocks
-        self.layers = nn.ModuleList([
-            EncoderBlock(config) for _ in range(self.config.num_layers)
-        ])
+        self.layers = nn.ModuleList([EncoderBlock(config) for _ in range(self.config.num_layers)])
 
         self.rms_norm = nn.RMSNorm(self.config.hidden_size, eps=self.config.norm_eps)
+
+    def convert_attn_mask(self, pad_mask=None):
+        # Convert pad mask to attention mask
+        # Pad mask do not need to be attended by the attention
+        attn_mask = None
+        if pad_mask is not None:
+            # pad_mask shape: (batch_size, num_tokens) where True = padding
+            # Need shape: (batch_size, 1, 1, num_tokens) or (batch_size, num_heads, num_tokens_q, num_tokens_k)
+            # This shape is similar to attention score shape
+            attn_mask = pad_mask.unsqueeze(1).unsqueeze(2)
+
+            # Invert mask for scaled_dot_product_attention
+            # In bidirectional encoders, padding needs to be masked out
+            # scaled_dot_product_attention expects False/0 for positions to pad
+            # So we need to invert if pad_mask is True
+            attn_mask = ~attn_mask if pad_mask.dtype == torch.bool else (1 - attn_mask)
+
+            return attn_mask
+
+    def forward(self, x, attn_mask=None):
+        # Embed tokens
+        x = self.token_embed(x)
+        x = self.dropout(x)
+
+        # Prepare attention mask once
+        if attn_mask is not None:
+            attn_mask = self.convert_attn_mask(attn_mask)
+
+        # Pass through all encoder blocks
+        for layer in self.layers:
+            x = layer(x, attn_mask)
+
+        x = self.rms_norm(x)
+        return x
