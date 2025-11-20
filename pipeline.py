@@ -108,7 +108,7 @@ def train():
         avg_loss = total_loss / len(train_loader)
         print(f"Epoch {epoch+1} Complete! Average Loss: {avg_loss:.4f}")
 
-    print("🎉 Training Complete!")
+    print("Training Complete!")
     
     # Save the final trained brain
     torch.save(model.state_dict(), "modernbert_micro.pth")
