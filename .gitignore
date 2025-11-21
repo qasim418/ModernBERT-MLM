@@ -1,2 +1,36 @@
-*.cpython
+# Python
 __pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# Jupyter Notebooks
+.ipynb_checkpoints/
+
+# Dataset
+wikitext2/
+
+# Trained Models
+*.pth
+*.pt
+*.ckpt
+
+# Logs and Visualizations
+training_log.json
+plots/
+runs/
+logs/
+
+# Virtual Environments
+venv/
+env/
+.env
+.venv/
+
+# IDE Settings
+.vscode/
+.idea/
+
+# System
+.DS_Store
+Thumbs.db
