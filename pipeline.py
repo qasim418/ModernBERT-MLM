@@ -11,7 +11,7 @@ from model import BERTConfig, BERTForMaskedLM
 
 # Configuration Settings (Hyperparameters)
 BATCH_SIZE = 16        # Keep small for standard GPUs. Can be turned up in Google Colab
-EPOCHS = 10            # Number of times to go through the data
+EPOCHS = 20            # Number of times to go through the data
 LEARNING_RATE = 5e-4   # How fast the model learns
 MAX_SEQ_LEN = 512      # Must match the tokenized data length
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
