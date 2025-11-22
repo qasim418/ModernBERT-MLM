@@ -11,9 +11,9 @@ from model import BERTConfig, BERTForMaskedLM
 
 # Configuration Settings (Hyperparameters)
 # Configuration Settings (Hyperparameters)
-BATCH_SIZE = 32        # Increased for better GPU utilization
-EPOCHS = 20            # Keep 20 for maximum quality
-LEARNING_RATE = 5e-4   # How fast the model learns
+BATCH_SIZE = 8         # Reduced to 8 to prevent OOM with Large model
+EPOCHS = 50            # Increased to 50 to ensure full convergence for the final model
+LEARNING_RATE = 1e-4   # Lower learning rate for larger model stability
 MAX_SEQ_LEN = 512      # Must match the tokenized data length
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 
@@ -51,7 +51,9 @@ def train():
         tokenized_datasets["train"], 
         shuffle=True, 
         batch_size=BATCH_SIZE, 
-        collate_fn=data_collator
+        collate_fn=data_collator,
+        num_workers=4,
+        pin_memory=True
     )
 
     # Validation DataLoader
@@ -59,18 +61,20 @@ def train():
         tokenized_datasets["validation"],
         shuffle=False,
         batch_size=BATCH_SIZE,
-        collate_fn=data_collator
+        collate_fn=data_collator,
+        num_workers=4,
+        pin_memory=True
     )
 
     #MODEL INITIALIZATION
-    print("Initializing ModernBERT (Medium)...")
+    print("Initializing ModernBERT (Large)...")
     
     # Define the Blueprint Config
     config = BERTConfig(
         vocab_size=tokenizer.vocab_size,
-        hidden_size=768,    # Scaled up to Standard BERT size
-        num_layers=6,       # Deeper reasoning
-        num_heads=12,       # Better attention
+        hidden_size=1024,   # BERT Large Size
+        num_layers=24,      # 24 Layers
+        num_heads=16,       # 16 Attention Heads
         max_seq_len=MAX_SEQ_LEN,
         rope=True,          # Enable Rotary Embeddings (uses rope.py)
         dropout=0.1
