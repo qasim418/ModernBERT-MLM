@@ -10,8 +10,9 @@ from datetime import datetime
 from model import BERTConfig, BERTForMaskedLM 
 
 # Configuration Settings (Hyperparameters)
-BATCH_SIZE = 16        # Keep small for standard GPUs. Can be turned up in Google Colab
-EPOCHS = 20            # Number of times to go through the data
+# Configuration Settings (Hyperparameters)
+BATCH_SIZE = 32        # Increased for better GPU utilization
+EPOCHS = 20            # Keep 20 for maximum quality
 LEARNING_RATE = 5e-4   # How fast the model learns
 MAX_SEQ_LEN = 512      # Must match the tokenized data length
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
@@ -62,14 +63,14 @@ def train():
     )
 
     #MODEL INITIALIZATION
-    print("Initializing ModernBERT...")
+    print("Initializing ModernBERT (Medium)...")
     
     # Define the Blueprint Config
     config = BERTConfig(
         vocab_size=tokenizer.vocab_size,
-        hidden_size=256,    # Small size for "Micro-BERT"
-        num_layers=4,       # Only 4 layers for speed
-        num_heads=4,
+        hidden_size=768,    # Scaled up to Standard BERT size
+        num_layers=6,       # Deeper reasoning
+        num_heads=12,       # Better attention
         max_seq_len=MAX_SEQ_LEN,
         rope=True,          # Enable Rotary Embeddings (uses rope.py)
         dropout=0.1
@@ -84,6 +85,15 @@ def train():
 
     # --- 3. TRAINING LOOP (The Factory Floor) ---
     optimizer = AdamW(model.parameters(), lr=LEARNING_RATE)
+    
+    # Learning Rate Scheduler
+    from transformers import get_linear_schedule_with_warmup
+    total_steps = len(train_loader) * EPOCHS
+    scheduler = get_linear_schedule_with_warmup(
+        optimizer, 
+        num_warmup_steps=int(0.1 * total_steps), 
+        num_training_steps=total_steps
+    )
     
     # Initialize logging dictionary
     training_log = {
@@ -108,6 +118,8 @@ def train():
         model.train()
         loop = tqdm(train_loader, leave=True, desc=f"Epoch {epoch+1}/{EPOCHS} [Train]")
         total_train_loss = 0
+        total_correct = 0
+        total_masked = 0
         
         for batch in loop:
             # Push data to GPU
@@ -124,20 +136,31 @@ def train():
             loss_fct = torch.nn.CrossEntropyLoss()
             loss = loss_fct(outputs.view(-1, config.vocab_size), labels.view(-1))
 
+            # CALCULATE ACCURACY
+            predictions = torch.argmax(outputs, dim=-1)
+            mask = labels != -100 # Only check masked tokens
+            correct = (predictions == labels) & mask
+            total_correct += correct.sum().item()
+            total_masked += mask.sum().item()
+
             # BACKWARD PASS (Update weights)
             optimizer.zero_grad()
             loss.backward()
             optimizer.step()
+            scheduler.step()
 
             # Update progress bar
             total_train_loss += loss.item()
             loop.set_postfix(loss=loss.item())
 
         avg_train_loss = total_train_loss / len(train_loader)
+        train_accuracy = total_correct / total_masked if total_masked > 0 else 0
         
         # VALIDATION PHASE
         model.eval()
         total_val_loss = 0
+        total_val_correct = 0
+        total_val_masked = 0
         val_loop = tqdm(val_loader, leave=True, desc=f"Epoch {epoch+1}/{EPOCHS} [Val]")
         
         with torch.no_grad():
@@ -148,22 +171,33 @@ def train():
                 
                 outputs = model(input_ids, attention_mask=attention_mask)
                 loss = loss_fct(outputs.view(-1, config.vocab_size), labels.view(-1))
+                
+                # Accuracy
+                predictions = torch.argmax(outputs, dim=-1)
+                mask = labels != -100
+                correct = (predictions == labels) & mask
+                total_val_correct += correct.sum().item()
+                total_val_masked += mask.sum().item()
+                
                 total_val_loss += loss.item()
                 val_loop.set_postfix(loss=loss.item())
         
         avg_val_loss = total_val_loss / len(val_loader)
+        val_accuracy = total_val_correct / total_val_masked if total_val_masked > 0 else 0
         
         # Log epoch metrics
         epoch_log = {
             "epoch": epoch + 1,
             "train_loss": avg_train_loss,
+            "train_acc": train_accuracy,
             "val_loss": avg_val_loss,
-            "learning_rate": optimizer.param_groups[0]['lr']
+            "val_acc": val_accuracy,
+            "learning_rate": scheduler.get_last_lr()[0]
         }
         training_log["epochs"].append(epoch_log)
         
         # Print Epoch Summary
-        print(f"Epoch {epoch+1} Complete! Train Loss: {avg_train_loss:.4f} | Val Loss: {avg_val_loss:.4f}")
+        print(f"Epoch {epoch+1} Complete! Train Loss: {avg_train_loss:.4f} (Acc: {train_accuracy:.2%}) | Val Loss: {avg_val_loss:.4f} (Acc: {val_accuracy:.2%})")
         
         # Save best model
         if avg_val_loss < best_val_loss:
