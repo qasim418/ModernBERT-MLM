@@ -34,3 +34,6 @@ env/
 # System
 .DS_Store
 Thumbs.db
+
+train_bert.sh
+
