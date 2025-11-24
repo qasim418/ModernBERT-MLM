@@ -141,7 +141,7 @@ def train():
             attention_mask = batch['attention_mask'].to(DEVICE)
             labels = batch['labels'].to(DEVICE)
 
-            with autocast(dtype=torch.float16):
+            with autocast(device_type=DEVICE, dtype=torch.float16):
                 # FORWARD PASS
                 # This runs the data through the SwiGLU and RoPE logic inside the model
                 outputs = model(input_ids, attention_mask=attention_mask)
@@ -185,7 +185,7 @@ def train():
                 attention_mask = batch['attention_mask'].to(DEVICE)
                 labels = batch['labels'].to(DEVICE)
                 
-                with autocast(dtype=torch.float16):
+                with autocast(device_type=DEVICE, dtype=torch.float16):
                     outputs = model(input_ids, attention_mask=attention_mask)
                     loss = loss_fct(outputs.view(-1, config.vocab_size), labels.view(-1))
                 
