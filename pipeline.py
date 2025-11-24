@@ -38,7 +38,7 @@ def train():
     # FILE CONNECTION: vocab.txt
     # The Tokenizer acts as the dictionary.
     # OPTION A: Use Juhith's custom vocab file (Uncomment line below)
-    tokenizer = BertTokenizer("vocab.txt") 
+    tokenizer = BertTokenizer("/tokenizer/vocab.txt") 
     # OPTION B: Use standard BERT vocab (Fallback)
     # tokenizer = BertTokenizer.from_pretrained("bert-base-uncased") 
     # ==========================================================================

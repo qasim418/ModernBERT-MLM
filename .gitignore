@@ -22,6 +22,7 @@ runs/
 logs/
 results/
 
+*.zip
 # Virtual Environments
 venv/
 env/
