@@ -1,18 +1,19 @@
 import torch
 from torch.utils.data import DataLoader
 from torch.optim import AdamW
+from torch.optim.lr_scheduler import OneCycleLR
 from transformers import BertTokenizer, DataCollatorForLanguageModeling
 from datasets import load_dataset
 from tqdm import tqdm
 import json
 from datetime import datetime
+from torch.amp import autocast, GradScaler
 
 from model import BERTConfig, BERTForMaskedLM 
 
 # Configuration Settings (Hyperparameters)
-# Configuration Settings (Hyperparameters)
-BATCH_SIZE = 8         # Reduced to 8 to prevent OOM with Large model
-EPOCHS = 50            # Increased to 50 to ensure full convergence for the final model
+BATCH_SIZE = 128         # Increased to allow more examples to be seen every batch
+EPOCHS = 100
 LEARNING_RATE = 1e-4   # Lower learning rate for larger model stability
 MAX_SEQ_LEN = 512      # Must match the tokenized data length
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
@@ -77,7 +78,7 @@ def train():
         num_heads=16,       # 16 Attention Heads
         max_seq_len=MAX_SEQ_LEN,
         rope=True,          # Enable Rotary Embeddings (uses rope.py)
-        dropout=0.1
+        dropout=0.3
     )
     
 
@@ -91,12 +92,18 @@ def train():
     optimizer = AdamW(model.parameters(), lr=LEARNING_RATE)
     
     # Learning Rate Scheduler
-    from transformers import get_linear_schedule_with_warmup
+    # OneCycleLR automatically handles warmup and decay of LR
     total_steps = len(train_loader) * EPOCHS
-    scheduler = get_linear_schedule_with_warmup(
-        optimizer, 
-        num_warmup_steps=int(0.1 * total_steps), 
-        num_training_steps=total_steps
+
+    scaler = GradScaler(device=DEVICE)
+    
+    scheduler = OneCycleLR(
+        optimizer,
+        max_lr=LEARNING_RATE,       # Max LR to reach
+        total_steps=total_steps,    # Total training steps
+        pct_start=0.1,              # 10% of steps used for Warmup
+        anneal_strategy='cos',      # Cosine annealing
+        final_div_factor=1000.0     # Min LR = Initial LR / 1000
     )
     
     # Initialize logging dictionary
@@ -115,7 +122,10 @@ def train():
         "epochs": []
     }
     
-    best_val_loss = float('inf')
+    # Switch to save best model on validation accuracy
+    best_val_acc = 0.0
+    patience_counter = 0
+    PATIENCE = 10
     
     for epoch in range(EPOCHS):
         # TRAINING PHASE
@@ -131,14 +141,15 @@ def train():
             attention_mask = batch['attention_mask'].to(DEVICE)
             labels = batch['labels'].to(DEVICE)
 
-            # FORWARD PASS
-            # This runs the data through the SwiGLU and RoPE logic inside the model
-            outputs = model(input_ids, attention_mask=attention_mask)
-            
-            # CALCULATE LOSS
-            # Compare model prediction vs actual labels
-            loss_fct = torch.nn.CrossEntropyLoss()
-            loss = loss_fct(outputs.view(-1, config.vocab_size), labels.view(-1))
+            with autocast(dtype=torch.float16):
+                # FORWARD PASS
+                # This runs the data through the SwiGLU and RoPE logic inside the model
+                outputs = model(input_ids, attention_mask=attention_mask)
+                
+                # CALCULATE LOSS
+                # Compare model prediction vs actual labels
+                loss_fct = torch.nn.CrossEntropyLoss()
+                loss = loss_fct(outputs.view(-1, config.vocab_size), labels.view(-1))
 
             # CALCULATE ACCURACY
             predictions = torch.argmax(outputs, dim=-1)
@@ -149,8 +160,9 @@ def train():
 
             # BACKWARD PASS (Update weights)
             optimizer.zero_grad()
-            loss.backward()
-            optimizer.step()
+            scaler.scale(loss).backward()
+            scaler.step(optimizer)
+            scaler.update()
             scheduler.step()
 
             # Update progress bar
@@ -173,8 +185,9 @@ def train():
                 attention_mask = batch['attention_mask'].to(DEVICE)
                 labels = batch['labels'].to(DEVICE)
                 
-                outputs = model(input_ids, attention_mask=attention_mask)
-                loss = loss_fct(outputs.view(-1, config.vocab_size), labels.view(-1))
+                with autocast(dtype=torch.float16):
+                    outputs = model(input_ids, attention_mask=attention_mask)
+                    loss = loss_fct(outputs.view(-1, config.vocab_size), labels.view(-1))
                 
                 # Accuracy
                 predictions = torch.argmax(outputs, dim=-1)
@@ -204,10 +217,22 @@ def train():
         print(f"Epoch {epoch+1} Complete! Train Loss: {avg_train_loss:.4f} (Acc: {train_accuracy:.2%}) | Val Loss: {avg_val_loss:.4f} (Acc: {val_accuracy:.2%})")
         
         # Save best model
-        if avg_val_loss < best_val_loss:
-            best_val_loss = avg_val_loss
+        if val_accuracy > best_val_acc:
+            best_val_acc = val_accuracy
+            patience_counter = 0
+            
             torch.save(model.state_dict(), "best_modernbert.pth")
-            print(f"  → New best model saved! (Val Loss: {avg_val_loss:.4f})")
+            print(f"  → New best model saved! (Val Acc: {val_accuracy:.2%})")
+            
+        else:
+            patience_counter += 1
+            print(f"  → No improvement. Patience: {patience_counter}/{PATIENCE}")
+
+        # Trigger Early Stopping
+        if patience_counter >= PATIENCE:
+            print(f"\nEarly Stopping Triggered...")
+            print(f"Best Val Accuracy: {best_val_acc:.2%}")
+            break
 
     print("Training Complete!")
     
