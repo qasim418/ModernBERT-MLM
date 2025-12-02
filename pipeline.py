@@ -24,7 +24,10 @@ def train():
     #DATA PREPROCESSING 
     print("Loading dataset from local parquet files...")
     data_files = {
-        "train": "wikitext2/tokenized/train_tokenized.parquet",
+        "train": [
+            "wikitext2/tokenized/train_tokenized.parquet",
+            "bookcorpus/tokenized/train_tokenized_subset.parquet" 
+        ],
         "validation": "wikitext2/tokenized/validation_tokenized.parquet",
         "test": "wikitext2/tokenized/test_tokenized.parquet"
     }
