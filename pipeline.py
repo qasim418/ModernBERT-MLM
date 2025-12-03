@@ -21,6 +21,13 @@ NUM_GPUS = torch.cuda.device_count()
 
 def train():
     print(f"Starting Training on {DEVICE}...")
+    print(f"Number of GPUs available: {NUM_GPUS}")
+    
+    if NUM_GPUS > 1:
+        for i in range(NUM_GPUS):
+            props = torch.cuda.get_device_properties(i)
+            print(f"  GPU {i}: {props.name} ({props.total_memory / 1e9:.1f}GB)")
+    print()
 
     #DATA PREPROCESSING 
     print("Loading dataset from local parquet files...")
@@ -94,6 +101,7 @@ def train():
     if NUM_GPUS > 1:
         model = torch.nn.DataParallel(model)
         print(f"ModernBERT Model Initialized on {NUM_GPUS} GPUs with DataParallel.")
+        print(f"Batch size {BATCH_SIZE} will be split as {BATCH_SIZE // NUM_GPUS} per GPU.")
     else:
         print("ModernBERT Model Initialized.")
 
@@ -145,6 +153,14 @@ def train():
         total_train_loss = 0
         total_correct = 0
         total_masked = 0
+        
+        # Log GPU memory at start of epoch
+        if epoch == 0 and NUM_GPUS > 1:
+            print(f"\nGPU Memory Usage at Epoch 1:")
+            for i in range(NUM_GPUS):
+                allocated = torch.cuda.memory_allocated(i) / 1e9
+                total = torch.cuda.get_device_properties(i).total_memory / 1e9
+                print(f"  GPU {i}: {allocated:.2f}GB / {total:.2f}GB")
         
         for batch in loop:
             # Push data to GPU
