@@ -12,7 +12,7 @@ from torch.amp import autocast, GradScaler
 from model import BERTConfig, BERTForMaskedLM 
 
 # Configuration Settings (Hyperparameters)
-BATCH_SIZE = 96         # 4 x 24 per GPU with 4 x 24GB A30 GPUs
+BATCH_SIZE = 64         # 16 per GPU with 4 x 24GB A30 GPUs (safe)
 EPOCHS = 50             # Initial training run, can extend if validation improves
 LEARNING_RATE = 1e-4   # Lower learning rate for larger model stability
 MAX_SEQ_LEN = 512      # Must match the tokenized data length
