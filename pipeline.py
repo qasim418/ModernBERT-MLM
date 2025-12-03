@@ -12,11 +12,12 @@ from torch.amp import autocast, GradScaler
 from model import BERTConfig, BERTForMaskedLM 
 
 # Configuration Settings (Hyperparameters)
-BATCH_SIZE = 16         # Reduced to avoid OOM on single GPU
-EPOCHS = 100
+BATCH_SIZE = 64         # Safe for 2 x 16GB GPUs with DataParallel
+EPOCHS = 50             # Initial training run, can extend if validation improves
 LEARNING_RATE = 1e-4   # Lower learning rate for larger model stability
 MAX_SEQ_LEN = 512      # Must match the tokenized data length
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
+NUM_GPUS = torch.cuda.device_count()
 
 def train():
     print(f"Starting Training on {DEVICE}...")
@@ -89,10 +90,17 @@ def train():
     # This line builds the actual robot using Farhan's 'model.py'.
     model = BERTForMaskedLM(config).to(DEVICE)
     
-    print("ModernBERT Model Initialized.")
+    # Enable DataParallel for multi-GPU training
+    if NUM_GPUS > 1:
+        model = torch.nn.DataParallel(model)
+        print(f"ModernBERT Model Initialized on {NUM_GPUS} GPUs with DataParallel.")
+    else:
+        print("ModernBERT Model Initialized.")
 
     # --- 3. TRAINING LOOP (The Factory Floor) ---
-    optimizer = AdamW(model.parameters(), lr=LEARNING_RATE)
+    # Get model parameters for optimizer (handle DataParallel)
+    model_for_optim = model.module if isinstance(model, torch.nn.DataParallel) else model
+    optimizer = AdamW(model_for_optim.parameters(), lr=LEARNING_RATE)
     
     # Learning Rate Scheduler
     # OneCycleLR automatically handles warmup and decay of LR
