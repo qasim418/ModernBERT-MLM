@@ -99,8 +99,10 @@ def train():
     
     # Enable DataParallel for multi-GPU training
     if NUM_GPUS > 1:
-        model = torch.nn.DataParallel(model)
+        # Explicitly specify all GPU device IDs
+        model = torch.nn.DataParallel(model, device_ids=list(range(NUM_GPUS)))
         print(f"ModernBERT Model Initialized on {NUM_GPUS} GPUs with DataParallel.")
+        print(f"Device IDs: {list(range(NUM_GPUS))}")
         print(f"Batch size {BATCH_SIZE} will be split as {BATCH_SIZE // NUM_GPUS} per GPU.")
     else:
         print("ModernBERT Model Initialized.")
@@ -154,23 +156,15 @@ def train():
         total_correct = 0
         total_masked = 0
         
-        # Log GPU memory at start of epoch
-        if epoch == 0 and NUM_GPUS > 1:
-            print(f"\nGPU Memory Usage at Epoch 1:")
-            for i in range(NUM_GPUS):
-                allocated = torch.cuda.memory_allocated(i) / 1e9
-                total = torch.cuda.get_device_properties(i).total_memory / 1e9
-                print(f"  GPU {i}: {allocated:.2f}GB / {total:.2f}GB")
-        
-        for batch in loop:
-            # Push data to GPU
+        for batch_idx, batch in enumerate(loop):
+            # Push data to GPU (all data goes to GPU 0, DataParallel distributes internally)
             input_ids = batch['input_ids'].to(DEVICE)
             attention_mask = batch['attention_mask'].to(DEVICE)
             labels = batch['labels'].to(DEVICE)
 
             with autocast(device_type=DEVICE, dtype=torch.float16):
                 # FORWARD PASS
-                # This runs the data through the SwiGLU and RoPE logic inside the model
+                # DataParallel automatically splits batch across GPUs
                 outputs = model(input_ids, attention_mask=attention_mask)
                 
                 # CALCULATE LOSS
@@ -191,6 +185,23 @@ def train():
             scaler.step(optimizer)
             scaler.update()
             scheduler.step()
+
+            # Log GPU memory AFTER first batch (when GPUs are actually being used)
+            if epoch == 0 and batch_idx == 0 and NUM_GPUS > 1:
+                torch.cuda.synchronize()  # Wait for all GPU operations to complete
+                print(f"\n=== GPU Memory Usage AFTER First Batch ===")
+                all_gpus_used = True
+                for i in range(NUM_GPUS):
+                    allocated = torch.cuda.memory_allocated(i) / 1e9
+                    total = torch.cuda.get_device_properties(i).total_memory / 1e9
+                    print(f"  GPU {i}: {allocated:.2f}GB / {total:.2f}GB")
+                    if allocated < 0.1 and i > 0:
+                        all_gpus_used = False
+                if all_gpus_used:
+                    print("  ✓ All GPUs are being utilized!")
+                else:
+                    print("  ⚠ Warning: Some GPUs may not be utilized properly")
+                print("=" * 45 + "\n")
 
             # Update progress bar
             total_train_loss += loss.item()
