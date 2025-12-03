@@ -12,7 +12,7 @@ from torch.amp import autocast, GradScaler
 from model import BERTConfig, BERTForMaskedLM 
 
 # Configuration Settings (Hyperparameters)
-BATCH_SIZE = 64         # Safe for 2 x 16GB GPUs with DataParallel
+BATCH_SIZE = 96         # 4 x 24 per GPU with 4 x 24GB A30 GPUs
 EPOCHS = 50             # Initial training run, can extend if validation improves
 LEARNING_RATE = 1e-4   # Lower learning rate for larger model stability
 MAX_SEQ_LEN = 512      # Must match the tokenized data length
@@ -232,7 +232,9 @@ def train():
             best_val_acc = val_accuracy
             patience_counter = 0
             
-            torch.save(model.state_dict(), "best_modernbert.pth")
+            # Handle DataParallel model saving
+            model_to_save = model.module if isinstance(model, torch.nn.DataParallel) else model
+            torch.save(model_to_save.state_dict(), "best_modernbert.pth")
             print(f"  → New best model saved! (Val Acc: {val_accuracy:.2%})")
             
         else:
@@ -247,8 +249,9 @@ def train():
 
     print("Training Complete!")
     
-    # Save the final trained brain
-    torch.save(model.state_dict(), "modernbert_final.pth")
+    # Save the final trained model
+    model_to_save = model.module if isinstance(model, torch.nn.DataParallel) else model
+    torch.save(model_to_save.state_dict(), "modernbert_final.pth")
     
     # Save training log to JSON
     with open("training_log.json", "w") as f:
