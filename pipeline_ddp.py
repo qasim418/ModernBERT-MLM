@@ -20,6 +20,7 @@ BATCH_SIZE = 64         # Total batch size (will be divided across GPUs)
 EPOCHS = 50             # Initial training run, can extend if validation improves
 LEARNING_RATE = 1e-4    # Lower learning rate for larger model stability
 MAX_SEQ_LEN = 512       # Must match the tokenized data length
+CHECKPOINT_PATH = "training_checkpoint.pth"  # Path to save/load checkpoint
 
 def setup_ddp():
     """Initialize distributed training"""
@@ -35,6 +36,39 @@ def cleanup_ddp():
 def is_main_process():
     """Check if this is the main process (rank 0)"""
     return dist.get_rank() == 0
+
+def save_checkpoint(model, optimizer, scheduler, epoch, best_val_acc, training_log):
+    """Save training checkpoint"""
+    checkpoint = {
+        "model_state_dict": model.module.state_dict(),
+        "optimizer_state_dict": optimizer.state_dict(),
+        "scheduler_state_dict": scheduler.state_dict(),
+        "epoch": epoch,
+        "best_val_acc": best_val_acc,
+        "training_log": training_log
+    }
+    torch.save(checkpoint, CHECKPOINT_PATH)
+    if is_main_process():
+        print(f"  -> Checkpoint saved at {CHECKPOINT_PATH}")
+
+def load_checkpoint(model, optimizer, scheduler, device):
+    """Load training checkpoint if it exists"""
+    if os.path.exists(CHECKPOINT_PATH):
+        checkpoint = torch.load(CHECKPOINT_PATH, map_location=device)
+        model.module.load_state_dict(checkpoint["model_state_dict"])
+        optimizer.load_state_dict(checkpoint["optimizer_state_dict"])
+        scheduler.load_state_dict(checkpoint["scheduler_state_dict"])
+        start_epoch = checkpoint["epoch"] + 1
+        best_val_acc = checkpoint["best_val_acc"]
+        training_log = checkpoint["training_log"]
+        if is_main_process():
+            print(f"Checkpoint loaded! Resuming from epoch {start_epoch}...")
+            print(f"Best validation accuracy so far: {best_val_acc:.2%}\n")
+        return start_epoch, best_val_acc, training_log
+    else:
+        if is_main_process():
+            print("No checkpoint found. Starting training from scratch...\n")
+        return 0, 0.0, None
 
 def train():
     # Setup DDP
@@ -157,30 +191,37 @@ def train():
         final_div_factor=1000.0
     )
     
+    # Load checkpoint if available
+    start_epoch, best_val_acc, checkpoint_log = load_checkpoint(model, optimizer, scheduler, device)
+    
     # Initialize logging dictionary (only on main process)
     if is_main_process():
-        training_log = {
-            "config": {
-                "batch_size": BATCH_SIZE,
-                "per_gpu_batch_size": per_gpu_batch_size,
-                "epochs": EPOCHS,
-                "learning_rate": LEARNING_RATE,
-                "max_seq_len": MAX_SEQ_LEN,
-                "hidden_size": config.hidden_size,
-                "num_layers": config.num_layers,
-                "num_heads": config.num_heads,
-                "world_size": world_size,
-                "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-            },
-            "epochs": []
-        }
+        if checkpoint_log is not None:
+            training_log = checkpoint_log
+        else:
+            training_log = {
+                "config": {
+                    "batch_size": BATCH_SIZE,
+                    "per_gpu_batch_size": per_gpu_batch_size,
+                    "epochs": EPOCHS,
+                    "learning_rate": LEARNING_RATE,
+                    "max_seq_len": MAX_SEQ_LEN,
+                    "hidden_size": config.hidden_size,
+                    "num_layers": config.num_layers,
+                    "num_heads": config.num_heads,
+                    "world_size": world_size,
+                    "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                },
+                "epochs": []
+            }
+    else:
+        training_log = None
     
-    best_val_acc = 0.0
     patience_counter = 0
     PATIENCE = 10
     loss_fct = torch.nn.CrossEntropyLoss()
     
-    for epoch in range(EPOCHS):
+    for epoch in range(start_epoch, EPOCHS):
         # Set epoch for sampler (important for shuffling)
         train_sampler.set_epoch(epoch)
         
@@ -223,16 +264,23 @@ def train():
             if is_main_process():
                 loop.set_postfix(loss=loss.item())
 
-            # Log GPU memory on first batch
-            if epoch == 0 and batch_idx == 0 and is_main_process():
+            # Log GPU memory on first batch - each process reports its own GPU
+            if epoch == 0 and batch_idx == 0:
                 torch.cuda.synchronize()
-                print(f"\n=== GPU Memory Usage (DDP - Each GPU) ===")
-                for i in range(world_size):
-                    allocated = torch.cuda.memory_allocated(i) / 1e9
-                    total = torch.cuda.get_device_properties(i).total_memory / 1e9
-                    print(f"  GPU {i}: {allocated:.2f}GB / {total:.2f}GB")
-                print("  All GPUs are being utilized equally with DDP!")
-                print("=" * 45 + "\n")
+                allocated = torch.cuda.memory_allocated(local_rank) / 1e9
+                total_mem = torch.cuda.get_device_properties(local_rank).total_memory / 1e9
+                
+                # Gather memory info from all GPUs
+                mem_tensor = torch.tensor([allocated], device=device)
+                mem_list = [torch.zeros(1, device=device) for _ in range(world_size)]
+                dist.all_gather(mem_list, mem_tensor)
+                
+                if is_main_process():
+                    print(f"\n=== GPU Memory Usage (DDP - Each GPU) ===")
+                    for i, mem in enumerate(mem_list):
+                        print(f"  GPU {i}: {mem.item():.2f}GB / {total_mem:.2f}GB")
+                    print("  All GPUs are being utilized equally with DDP!")
+                    print("=" * 45 + "\n")
 
         # Aggregate metrics across all GPUs
         total_train_loss_tensor = torch.tensor([total_train_loss], device=device)
@@ -310,9 +358,13 @@ def train():
                 patience_counter = 0
                 torch.save(model.module.state_dict(), "best_modernbert.pth")
                 print(f"  -> New best model saved! (Val Acc: {val_accuracy:.2%})")
+                # Also save checkpoint for resuming
+                save_checkpoint(model, optimizer, scheduler, epoch, best_val_acc, training_log)
             else:
                 patience_counter += 1
                 print(f"  -> No improvement. Patience: {patience_counter}/{PATIENCE}")
+                # Save checkpoint even without improvement (for safety)
+                save_checkpoint(model, optimizer, scheduler, epoch, best_val_acc, training_log)
 
         # Broadcast patience_counter to all processes
         patience_tensor = torch.tensor([patience_counter], device=device)
