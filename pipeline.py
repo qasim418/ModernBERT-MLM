@@ -79,17 +79,17 @@ def train():
     )
 
     #MODEL INITIALIZATION
-    print("Initializing ModernBERT (Large)...")
+    print("Initializing ModernBERT (40M params)...")
     
     # Define the Blueprint Config
     config = BERTConfig(
         vocab_size=tokenizer.vocab_size,
-        hidden_size=1024,   # BERT Large Size
-        num_layers=24,      # 24 Layers
-        num_heads=16,       # 16 Attention Heads
+        hidden_size=384,    # Scaled down for ~40M params
+        num_layers=12,      # 12 Layers
+        num_heads=6,        # 6 Attention Heads
         max_seq_len=MAX_SEQ_LEN,
         rope=True,          # Enable Rotary Embeddings (uses rope.py)
-        dropout=0.3
+        dropout=0.1         # Lower dropout for smaller model
     )
     
 
