@@ -17,7 +17,7 @@ from model import BERTConfig, BERTForMaskedLM
 
 # Configuration Settings (Hyperparameters)
 BATCH_SIZE = 64         # Total batch size (will be divided across GPUs)
-EPOCHS = 50             # Initial training run, can extend if validation improves
+EPOCHS = 50             # Initial training run
 LEARNING_RATE = 1e-4    # Lower learning rate for larger model stability
 MAX_SEQ_LEN = 512       # Must match the tokenized data length
 CHECKPOINT_PATH = "training_checkpoint.pth"  # Path to save/load checkpoint

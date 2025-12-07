@@ -4,7 +4,7 @@ __pycache__/
 *.pyo
 *.pyd
 
-results/
+# results/
 
 # Jupyter Notebooks
 .ipynb_checkpoints/
@@ -22,7 +22,7 @@ training_log.json
 plots/
 runs/
 logs/
-results/
+# results/
 
 *.zip
 # Virtual Environments
@@ -40,4 +40,12 @@ env/
 Thumbs.db
 
 train_bert.sh
+
+advanced_analysis.py
+baseline_comparison.py
+evaluate_best_model.py
+generate_all_report_figures.py
+generate_missing_figures.py
+generate_exp5_dashboard.py
+backup 
 
