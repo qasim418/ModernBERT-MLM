@@ -4,6 +4,8 @@
 
 This project implements and trains a custom BERT-style masked language model using PyTorch. The repository combines model code, tokenized datasets, training pipelines, evaluation utilities, and visual outputs for analyzing model behavior.
 
+The project was developed by Muhammad Qasim, Aiman Ahmed, and Farhan Mohammed as part of the Machine Learning course at Wichita State University in Fall 2025 under Dr. Shruti Krishnagar.
+
 The model is named ModernBERT in the scripts because it keeps the bidirectional masked language modeling objective of BERT while using newer transformer components:
 
 - RMSNorm instead of LayerNorm
@@ -355,4 +357,3 @@ python visualize_results.py
 | `wikitext2/` | WikiText-2 parquet data |
 | `bookcorpus/` | BookCorpus subset data and notes |
 | `results/final_visualizations/` | Final generated figures |
-

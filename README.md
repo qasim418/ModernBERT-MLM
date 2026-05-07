@@ -191,6 +191,16 @@ Examples include validation accuracy comparisons, reproducibility analysis, para
 - Some generated console text in older scripts contains encoding artifacts; the modeling and training logic is unaffected.
 - `requirements.txt` lists the minimal Python packages, but CUDA-specific PyTorch installation may require a platform-specific command.
 
+## Authors and Academic Context
+
+Developed by:
+
+- Muhammad Qasim
+- Aiman Ahmed
+- Farhan Mohammed
+
+This project was completed as part of the Machine Learning course at Wichita State University in Fall 2025 under Dr. Shruti Krishnagar.
+
 ## License
 
 This project is released under the MIT License. See `LICENSE` for details.
